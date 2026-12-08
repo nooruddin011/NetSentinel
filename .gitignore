@@ -11,3 +11,9 @@ data/*.db
 data/*.db-*
 data/logs/
 models/active/*.tmp
+
+# Local Codex project notes
+/PROJECT.md
+/lab/mitigation/blocks.conf
+/lab/mitigation/blocks.json
+/lab/mitigation/netsentinel-*.tmp

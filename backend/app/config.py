@@ -89,6 +89,12 @@ class Settings:
     login_max_failures: int = 5
     login_lockout_seconds: int = 900
     google_client_id: str = ""
+    mitigation_mode: str = "simulation"
+    mitigation_agent_url: str = ""
+    mitigation_agent_token: str = ""
+    mitigation_allowed_test_ips: list = field(default_factory=lambda: ["172.18.254.10"])
+    mitigation_protected_ips: list = field(default_factory=lambda: ["172.18.0.1", "172.18.254.1"])
+    mitigation_duration_seconds: int = 300
 
     @property
     def is_production(self) -> bool:
@@ -133,7 +139,20 @@ def load_settings() -> Settings:
         login_max_failures=_int("LOGIN_MAX_FAILURES", 5),
         login_lockout_seconds=_int("LOGIN_LOCKOUT_SECONDS", 900),
         google_client_id=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
+        mitigation_mode=os.getenv("MITIGATION_MODE", "simulation").strip().lower(),
+        mitigation_agent_url=os.getenv("MITIGATION_AGENT_URL", "").strip().rstrip("/"),
+        mitigation_agent_token=os.getenv("NETSENTINEL_MITIGATION_TOKEN", "").strip(),
+        mitigation_allowed_test_ips=_split("MITIGATION_ALLOWED_TEST_IPS", ["172.18.254.10"]),
+        mitigation_protected_ips=_split("MITIGATION_PROTECTED_IPS", ["172.18.0.1", "172.18.254.1"]),
+        mitigation_duration_seconds=max(1, min(1800, _int("MITIGATION_DURATION_SECONDS", 300))),
     )
+    if s.mitigation_mode not in {"simulation", "lab"}:
+        raise RuntimeError("MITIGATION_MODE must be 'simulation' or 'lab'")
+    if s.mitigation_mode == "lab":
+        if s.is_production:
+            raise RuntimeError("Lab Nginx mitigation cannot be enabled in production")
+        if len(s.mitigation_agent_token) < 32 or s.mitigation_agent_url != "http://mitigation-agent:8090":
+            raise RuntimeError("Lab mitigation requires the private mitigation-agent URL and a 32+ character control token")
     if s.jwt_secret.strip().lower() in PLACEHOLDER_SECRETS:
         if s.is_production:
             raise RuntimeError("JWT_SECRET must be set to a long random value when APP_ENV=production")

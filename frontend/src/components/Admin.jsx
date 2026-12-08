@@ -157,12 +157,13 @@ function Blocklist() {
   if (!d) return <><ErrorNote error={error} /><Spinner /></>
   return (
     <div className="grid g2">
-      <Card title="Simulated blocklist"><ErrorNote error={error} />
-        <div className="table-wrap"><table><thead><tr><th>IP</th><th>Reason</th><th>By</th><th /></tr></thead><tbody>
-          {d.blocklist.map((b) => <tr key={b.ip}><td className="mono">{b.ip}</td><td className="muted">{b.reason}</td><td>{b.created_by}</td><td><button className="btn ghost sm" onClick={() => api.unblock(b.ip).then(() => { toast('IP removed from blocklist'); load() }).catch((e) => toast(e.message, 'error'))}>Remove</button></td></tr>)}
-          {d.blocklist.length === 0 && <tr><td colSpan="4" className="empty">Nothing blocked.</td></tr>}</tbody></table></div></Card>
-      <Card title="Applied mitigations (simulated)"><div className="table-wrap"><table><thead><tr><th>When</th><th>Alert</th><th>Action</th><th>By</th></tr></thead><tbody>
-        {d.mitigations.map((m) => <tr key={m.id}><td>{fmtTime(m.applied_at)}</td><td>#{m.alert_id} {m.attack_type}</td><td>{m.title}</td><td>{m.applied_by}</td></tr>)}
+      <Card title={d.mode === 'lab' ? 'Nginx lab blocklist' : 'Simulated blocklist'}><ErrorNote error={error} />
+        {d.mode === 'lab' && <p className="muted">Temporary rules apply only to the isolated DVWA proxy and its verified test-container IP. The host gateway and other addresses are protected.</p>}
+        <div className="table-wrap"><table><thead><tr><th>IP</th><th>Reason</th><th>Expires</th><th>By</th><th /></tr></thead><tbody>
+          {d.blocklist.map((b) => <tr key={b.ip}><td className="mono">{b.ip}</td><td className="muted">{b.reason}</td><td>{b.expires_at ? fmtTime(b.expires_at) : (b.enforced ? 'Temporary' : '—')}</td><td>{b.created_by}</td><td><button className="btn ghost sm" onClick={() => api.unblock(b.ip).then(() => { toast('IP removed from blocklist'); load() }).catch((e) => toast(e.message, 'error'))}>Remove</button></td></tr>)}
+          {d.blocklist.length === 0 && <tr><td colSpan="5" className="empty">Nothing blocked.</td></tr>}</tbody></table></div></Card>
+      <Card title={d.mode === 'lab' ? 'Mitigation history' : 'Applied mitigations (simulated)'}><div className="table-wrap"><table><thead><tr><th>When</th><th>Alert</th><th>Action</th><th>State</th><th>By</th></tr></thead><tbody>
+        {d.mitigations.map((m) => <tr key={m.id}><td>{fmtTime(m.applied_at)}</td><td>#{m.alert_id} {m.attack_type}</td><td>{m.title}</td><td>{m.status}{m.details?.expires_at && m.status === 'enforced' ? ' until ' + fmtTime(m.details.expires_at) : ''}</td><td>{m.applied_by}</td></tr>)}
         {d.mitigations.length === 0 && <tr><td colSpan="4" className="empty">None yet.</td></tr>}</tbody></table></div></Card>
     </div>
   )

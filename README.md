@@ -18,13 +18,14 @@ An open-source research platform with a real-time dashboard, hybrid detection pi
 </div>
 
 > [!IMPORTANT]
-> **NetSentinel is research and educational software, not a production security control.** Shipped models were trained on simulated data, so their metrics do not establish real-world performance. Mitigations are currently simulated and do not change a firewall, web application firewall, or other system. Use the vulnerable target only in the local lab, and test only systems you own or are authorised to assess.
+> **NetSentinel is research and educational software, not a production security control.** Shipped models were trained on simulated data, so their metrics do not establish real-world performance. Mitigation simulation is the default. An opt-in mode can enforce temporary source-IP blocks only on the isolated Docker lab's DVWA Nginx proxy; it does not protect customer or production systems. Use the vulnerable target only in the local lab, and test only systems you own or are authorised to assess.
 
 ## What it does
 
 - Ingests events from a traffic simulator, network-flow CSV uploads, the REST API, and an optional web access-log collector.
 - Scores events using signature and behaviour rules, a text classifier for web requests, and a supervised model ensemble with anomaly detection for flow data.
 - Presents alerts with detector evidence, risk scores, trends, coverage information, and suggested response steps.
+- Can optionally apply bounded, temporary source-IP blocks to the local DVWA lab proxy after an analyst confirms an eligible collector-observed test-container address.
 - Streams dashboard updates over WebSockets and scopes users, sources, events, alerts, and settings to workspaces.
 - Supports workspace owners, admins, analysts, and viewers, with Google sign-in for workspace owners and username/password accounts for invited members.
 - Provides CSV analysis, PDF/CSV reports, audit history, and a rule-based assistant that uses application data without calling an external AI service.

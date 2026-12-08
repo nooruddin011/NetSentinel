@@ -592,20 +592,29 @@ class Repository:
             return rows
 
     # ------------------------------------------------------------------ mitigations & blocklist
-    def add_mitigation(self, alert_id, solution_id, title, rule_text, username, details=None):
+    def add_mitigation(self, alert_id, solution_id, title, rule_text, username, details=None, status="simulated"):
         with self.db.connect() as c:
             wid = self.workspace_id or 1
-            cur = c.execute("INSERT INTO mitigations(workspace_id,alert_id,solution_id,title,rule_text,applied_by,applied_at,details_json) "
-                            "VALUES(?,?,?,?,?,?,?,?)",
-                            (wid, alert_id, solution_id, title, rule_text, username, time.time(), json.dumps(details or {})))
+            cur = c.execute("INSERT INTO mitigations(workspace_id,alert_id,solution_id,title,rule_text,status,applied_by,applied_at,details_json) "
+                            "VALUES(?,?,?,?,?,?,?,?,?)",
+                            (wid, alert_id, solution_id, title, rule_text, status, username, time.time(), json.dumps(details or {})))
             return cur.lastrowid
+
+    def update_mitigation_status(self, mitigation_id, status, details):
+        clause, vals = self._ws("m")
+        with self.db.connect() as c:
+            return c.execute(f"UPDATE mitigations AS m SET status=?,details_json=? WHERE m.id=?{clause}",
+                             (status, json.dumps(details or {}), mitigation_id, *vals)).rowcount > 0
 
     def list_mitigations(self, limit=100):
         clause, vals = self._ws("m")
         with self.db.connect() as c:
-            return [dict(r) for r in c.execute(
-                f"SELECT m.id,m.alert_id,m.solution_id,m.title,m.status,m.applied_by,m.applied_at,a.attack_type,a.src_ip "
+            rows = [dict(r) for r in c.execute(
+                f"SELECT m.id,m.alert_id,m.solution_id,m.title,m.status,m.applied_by,m.applied_at,m.details_json,a.attack_type,a.src_ip "
                 f"FROM mitigations m JOIN alerts a ON a.id=m.alert_id WHERE 1=1{clause} ORDER BY m.id DESC LIMIT ?", (*vals, limit))]
+            for row in rows:
+                row["details"] = _loads(row.pop("details_json"), {})
+            return rows
 
     def block_ip(self, ip, reason, alert_id, username):
         with self.db.connect() as c:

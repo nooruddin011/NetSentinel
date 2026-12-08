@@ -140,6 +140,7 @@ class StatusUpdate(BaseModel):
 
 class MitigateRequest(BaseModel):
     solution_id: str = Field(min_length=1, max_length=64)
+    duration_seconds: Optional[int] = Field(default=None, ge=1, le=1800)
 
 
 class DetectEvent(BaseModel):

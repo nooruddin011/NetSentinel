@@ -44,11 +44,19 @@ In DVWA (left menu) try these. Each produces a request with the payload in the U
 | Brute Force | password guessing | submit the login form 10+ times quickly with different passwords |
 | File Inclusion | path traversal | change the URL to `?page=../../../../etc/passwd` |
 
-Watch **Alerts** and **Overview** update within about two seconds. Open an alert: you see the request, the evidence, the explanation, and mitigation options (which generate firewall/WAF rules; nothing is executed).
+Watch **Alerts** and **Overview** update within about two seconds. Open an alert: you see the request, the evidence, the explanation, and mitigation options. Browser traffic is observed by Nginx as Docker gateway 172.18.0.1; that infrastructure address is permanently protected and cannot be blocked.
 
 *Not visible:* DVWA's *Command Injection* page sends its input in a POST **body**, and access logs do not record bodies. This is a genuine limit of log-based monitoring (see docs/WEB_DETECTOR.md).
 
-## 5. Or run real attack tools
+## 5. Optional: demonstrate a real temporary block
+
+Simulation remains the default. To enable real blocking in this isolated lab, set MITIGATION_MODE=lab in the private project-root .env and restart the stack. Compose requires a strong NETSENTINEL_MITIGATION_TOKEN; generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))". Store it in .env and never commit it. The lab rule service has no published host port and can block only 172.18.254.10, the separately isolated attacker container. Gateway and service addresses, pseudonymized addresses, uploads, and other unverified sources are rejected.
+
+Start the Kali attacker container as shown below and use it to generate a detected request. In Alerts, review the source address and target, select a duration (up to 30 minutes), then confirm the action. The lab Nginx returns HTTP 403 to that test container until expiry or an Admin removes the rule. Your browser access through 172.18.0.1 remains available. The block affects every user sharing this local DVWA lab target.
+
+This is a lab demonstration, not production mitigation. Do not point it at customer systems.
+
+## 6. Or run real attack tools
 Automated demo (no tools needed; runs on your computer against the target):
 ```bash
 python lab/attack_demo.py                  # SQLi, XSS, traversal, command injection, brute force, scan, flood
@@ -64,7 +72,7 @@ nikto -h http://target-proxy
 (`sqlmap`/`nikto`/`hydra` identify themselves in the User-Agent, which Argus also detects. DVWA pages need a logged-in session to *succeed*, but the requests are logged and detected either way.)
 
 ## Notes
-* All requests appear to come from the Docker gateway address (Docker Desktop's NAT), so every attacker shares one IP; on Linux you see real addresses.
+* Host-browser requests appear as the protected Docker gateway 172.18.0.1. The optional Kali attacker has a fixed, distinct address for the guarded lab demonstration.
 * Verify the detection chain **without Docker**: `python scripts/verify_connector_pipeline.py`.
 * If the `ghcr.io/digininja/dvwa` image changes or is unavailable, replace the `dvwa` and `db` services with the single-container image `vulnerables/web-dvwa` (service name must stay `dvwa`).
 * Stop: `docker compose --env-file .env -f lab/docker-compose.lab.yml down`. Wipe all lab data too: add `-v`.

@@ -1,5 +1,6 @@
 """HTTP-level integration tests (need `pip install fastapi httpx python-multipart`; skipped otherwise)."""
 import io
+import os
 import tempfile
 import unittest
 
@@ -76,6 +77,83 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(m.status_code, 200)
         self.assertTrue(m.json()["simulated"])
         self.assertEqual(self.c.get(f"/api/alerts/{aid}", headers=self.h()).json()["status"], "mitigated")
+
+    def _live_lab_alert(self, ip="172.18.254.10"):
+        import time
+        from app.security.apikeys import generate_key
+        from app.services.detection.pipeline import normalize_event
+        ctx = self.app.state.ctx
+        full, prefix, key_hash = generate_key()
+        source_name = ctx.settings.bootstrap_source_name
+        sid = ctx.repo.create_source(source_name, "web_access_log", prefix, key_hash, {}, "admin")
+        event = normalize_event({"src_ip": ip, "dst_ip": "10.0.0.10", "payload_sample": "/?id=1' OR '1'='1"})
+        event.update(ts=time.time(), source_id=sid, eid=f"lab-enforce-{time.time_ns()}")
+        det = dict(verdict="threat", attack_type="SQL Injection", confidence=0.99, severity="High",
+                   risk_score=90.0, sources=["test"], explanation=None)
+        return ctx.repo.record_detection(event, det, origin="connector")["alert_id"]
+
+    def test_lab_enforcement_only_accepts_verified_test_client_and_records_success(self):
+        from unittest.mock import patch
+        import time
+        ctx = self.app.state.ctx
+        ctx.settings.mitigation_mode = "lab"
+        ctx.settings.mitigation_duration_seconds = 300
+        aid = self._live_lab_alert()
+        readiness = self.c.get(f"/api/alerts/{aid}/recommendations", headers=self.h()).json()["enforcement"]
+        self.assertTrue(readiness["eligible"])
+        with patch("app.api.routes.alerts.add_temporary_block", return_value={"expires_at": time.time() + 60}) as apply:
+            response = self.c.post(f"/api/alerts/{aid}/mitigate", headers=self.h(),
+                                   json={"solution_id": "sqli_block", "duration_seconds": 60})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["enforced"])
+        self.assertFalse(response.json()["simulated"])
+        self.assertEqual(response.json()["duration_seconds"], 60)
+        apply.assert_called_once_with(ctx.settings, "172.18.254.10", 60)
+        stored = self.c.get(f"/api/alerts/{aid}", headers=self.h()).json()
+        self.assertEqual(stored["status"], "mitigated")
+        self.assertEqual(stored["mitigations"][0]["status"], "enforced")
+
+    def test_lab_enforcement_rejects_host_gateway_and_does_not_call_agent(self):
+        from unittest.mock import patch
+        ctx = self.app.state.ctx
+        ctx.settings.mitigation_mode = "lab"
+        aid = self._live_lab_alert("172.18.0.1")
+        with patch("app.api.routes.alerts.add_temporary_block") as apply:
+            response = self.c.post(f"/api/alerts/{aid}/mitigate", headers=self.h(), json={"solution_id": "sqli_block"})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("protected Docker infrastructure", response.json()["detail"])
+        apply.assert_not_called()
+        self.assertEqual(self.c.get(f"/api/alerts/{aid}", headers=self.h()).json()["status"], "open")
+
+    def test_agent_failure_never_marks_alert_mitigated(self):
+        from unittest.mock import patch
+        from app.services.lab_mitigation import EnforcementError
+        ctx = self.app.state.ctx
+        ctx.settings.mitigation_mode = "lab"
+        aid = self._live_lab_alert()
+        with patch("app.api.routes.alerts.add_temporary_block", side_effect=EnforcementError("service unavailable")):
+            response = self.c.post(f"/api/alerts/{aid}/mitigate", headers=self.h(), json={"solution_id": "sqli_block"})
+        self.assertEqual(response.status_code, 503)
+        stored = self.c.get(f"/api/alerts/{aid}", headers=self.h()).json()
+        self.assertEqual(stored["status"], "open")
+        self.assertEqual(stored["mitigations"][0]["status"], "failed")
+
+    @unittest.skipUnless(os.getenv("NETSENTINEL_MITIGATION_TOKEN"), "Docker lab control token is not configured")
+    def test_lab_api_reaches_private_agent_and_removes_test_block(self):
+        import time
+        from app.services.lab_mitigation import remove_temporary_block
+        ctx = self.app.state.ctx
+        ctx.settings.mitigation_mode = "lab"
+        ctx.settings.mitigation_agent_url = os.getenv("MITIGATION_AGENT_URL", "http://mitigation-agent:8090")
+        ctx.settings.mitigation_agent_token = os.environ["NETSENTINEL_MITIGATION_TOKEN"]
+        aid = self._live_lab_alert()
+        response = self.c.post(f"/api/alerts/{aid}/mitigate", headers=self.h(),
+                               json={"solution_id": "sqli_block", "duration_seconds": 30})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["enforced"])
+        self.assertGreater(response.json()["expires_at"], time.time())
+        removed = remove_temporary_block(ctx.settings, "172.18.254.10")
+        self.assertEqual(removed["status"], "removed")
 
     def test_validation(self):
         h = self.h()

@@ -21,6 +21,12 @@ services:
       ARGUS_BOOTSTRAP_SOURCE_KEY: "agk_LAB_ONLY_not_a_secret_0123456789abcdefghijk"
       ARGUS_BOOTSTRAP_SOURCE_NAME: "Lab web server (DVWA)"
       SIMULATION_ENABLED: "true"                # Auto mode: switches itself off once the collector connects
+      MITIGATION_MODE: "${MITIGATION_MODE:-simulation}"
+      MITIGATION_AGENT_URL: "http://mitigation-agent:8090"
+      NETSENTINEL_MITIGATION_TOKEN: "${NETSENTINEL_MITIGATION_TOKEN:?Set a random NETSENTINEL_MITIGATION_TOKEN in the project-root .env}"
+      MITIGATION_ALLOWED_TEST_IPS: "172.18.254.10"
+      MITIGATION_PROTECTED_IPS: "172.18.0.1,172.18.254.1,127.0.0.1"
+      MITIGATION_DURATION_SECONDS: "300"
     volumes: [ "argus-data:/app/data" ]
     restart: unless-stopped
 
@@ -49,9 +55,39 @@ services:
     image: nginx:1.27-alpine
     volumes:
       - ./nginx-target.conf:/etc/nginx/nginx.conf:ro
+      - ./mitigation:/etc/nginx/mitigation:ro
       - proxy-logs:/var/log/nginx
     ports: [ "127.0.0.1:8081:80" ]
-    depends_on: [ dvwa ]
+    depends_on:
+      dvwa:
+        condition: service_started
+      mitigation-rules-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Create the ignored rules file before Nginx starts reading its include.
+  mitigation-rules-init:
+    image: nginx:1.27-alpine
+    entrypoint: [ "/bin/sh", "-c" ]
+    command: [ "test -f /state/blocks.conf || : > /state/blocks.conf" ]
+    volumes:
+      - ./mitigation:/state
+    restart: "no"
+
+  # Private control sidecar. It reloads only the target Nginx process and has no host port.
+  mitigation-agent:
+    build: { context: .., dockerfile: docker/mitigation-agent.Dockerfile }
+    environment:
+      NETSENTINEL_MITIGATION_TOKEN: "${NETSENTINEL_MITIGATION_TOKEN:?Set a random NETSENTINEL_MITIGATION_TOKEN in the project-root .env}"
+      MITIGATION_ALLOWED_TEST_IPS: "172.18.254.10"
+      MITIGATION_PROTECTED_IPS: "172.18.0.1,172.18.254.1,127.0.0.1"
+      MITIGATION_STATE_FILE: /state/blocks.json
+      MITIGATION_RULES_FILE: /state/blocks.conf
+    volumes:
+      - ./mitigation:/state
+    pid: "service:target-proxy"
+    expose: [ "8090" ]
+    depends_on: [ target-proxy ]
     restart: unless-stopped
 
   # ---- the collector: follows the access log and streams it to Argus -------------------------------------------
@@ -75,6 +111,9 @@ services:
     command: [ "bash", "-c", "apt-get update -qq && apt-get install -y -qq sqlmap hydra nikto nmap curl >/dev/null && echo 'Tools ready. Target: http://target-proxy' && exec bash" ]
     stdin_open: true
     tty: true
+    networks:
+      default:
+        ipv4_address: 172.18.254.10
     depends_on: [ target-proxy ]
 
 volumes:
@@ -82,3 +121,9 @@ volumes:
   dvwa-db:
   proxy-logs:
   collector-state:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.18.0.0/16

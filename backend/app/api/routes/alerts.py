@@ -9,7 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.api.deps import client_ip, get_ctx, require
 from app.models.attacks import ATTACKS, SEVERITY_ORDER
 from app.schemas.api import MitigateRequest, StatusUpdate
-from app.services.recommendation import apply_mitigation
+from app.services.recommendation import PLAYBOOKS, apply_mitigation
+from app.services.lab_mitigation import EnforcementError, add_temporary_block, enforcement_readiness, remove_temporary_block
+
+LAB_SOURCE_BLOCK_SOLUTIONS = {"ddos_block", "sqli_block", "bf_block", "scan_block", "trav_block"}
 
 router = APIRouter(prefix="/api", tags=["alerts"])
 
@@ -53,7 +56,11 @@ def alert_recommendations(alert_id: int, user=Depends(require("viewer")), ctx=De
     a = ctx.repo.get_alert(alert_id)
     if not a:
         raise HTTPException(404, "Alert not found")
-    return ctx.recommender.for_attack(a["attack_type"])
+    result = ctx.recommender.for_attack(a["attack_type"])
+    result["enforcement"] = enforcement_readiness(a, ctx.settings)
+    for option in result.get("mitigation_options", []):
+        option["lab_supported"] = option["id"] in LAB_SOURCE_BLOCK_SOLUTIONS
+    return result
 
 
 @router.get("/recommendations/{attack_type}")
@@ -68,6 +75,38 @@ def mitigate(alert_id: int, body: MitigateRequest, request: Request, user=Depend
     a = ctx.repo.get_alert(alert_id)
     if not a:
         raise HTTPException(404, "Alert not found")
+    options = PLAYBOOKS.get(a["attack_type"], PLAYBOOKS["Zero-Day"])
+    option = next((item for item in options if item["id"] == body.solution_id), None)
+    if option is None:
+        raise HTTPException(422, "Unknown solution for this attack type")
+    if ctx.settings.mitigation_mode == "lab" and body.solution_id in LAB_SOURCE_BLOCK_SOLUTIONS:
+        readiness = enforcement_readiness(a, ctx.settings)
+        if not readiness["eligible"]:
+            raise HTTPException(409, readiness["reason"])
+        ip = a["src_ip"]
+        duration = body.duration_seconds or ctx.settings.mitigation_duration_seconds
+        expiry = time.time() + duration
+        details = dict(kind=option["kind"], mode="lab", target=readiness["target"], source_ip=ip,
+                       duration_seconds=duration, expires_at=expiry)
+        rule = f"deny {ip};"
+        mid = ctx.repo.add_mitigation(alert_id, body.solution_id, option["title"], rule, user["username"],
+                                      {**details, "state": "applying"}, status="applying")
+        try:
+            applied = add_temporary_block(ctx.settings, ip, duration)
+        except EnforcementError as exc:
+            ctx.repo.update_mitigation_status(mid, "failed", {**details, "state": "failed", "failure_reason": str(exc)[:300]})
+            ctx.repo.audit(user["username"], "mitigation.failed", str(alert_id), str(exc), client_ip(request))
+            raise HTTPException(503, f"Real block was not applied: {exc}")
+        details["expires_at"] = applied.get("expires_at", expiry)
+        ctx.repo.update_mitigation_status(mid, "enforced", {**details, "state": "active"})
+        ctx.repo.block_ip(ip, f"{option['title']} via lab Nginx (expires {int(details['expires_at'])})", alert_id, user["username"])
+        ctx.repo.update_alert_status(alert_id, "mitigated", user["username"])
+        ctx.repo.audit(user["username"], "mitigation.enforced", str(alert_id),
+                       f"{ip} blocked at {readiness['target']} for {duration}s", client_ip(request))
+        return dict(mitigation_id=mid, solution_id=body.solution_id, title=option["title"], rule_text=rule,
+                    simulated=False, enforced=True, enforcement_mode="lab", blocked_ip=ip,
+                    duration_seconds=duration, expires_at=details["expires_at"],
+                    message=f"Nginx at {readiness['target']} is blocking {ip} until the temporary rule expires.")
     try:
         res = apply_mitigation(ctx.repo, a, body.solution_id, user["username"])
     except KeyError:
@@ -78,7 +117,30 @@ def mitigate(alert_id: int, body: MitigateRequest, request: Request, user=Depend
 
 @router.get("/mitigations")
 def mitigations(user=Depends(require("viewer")), ctx=Depends(get_ctx)):
-    return dict(mitigations=ctx.repo.list_mitigations(), blocklist=ctx.repo.list_blocklist())
+    mitigation_rows = ctx.repo.list_mitigations()
+    now = time.time()
+    active_by_ip = {}
+    expired_ips = set()
+    for item in mitigation_rows:
+        details = item.get("details") or {}
+        if item["status"] == "enforced" and details.get("mode") == "lab" and details.get("expires_at"):
+            ip = details.get("source_ip")
+            if details["expires_at"] <= now:
+                ctx.repo.update_mitigation_status(item["id"], "expired", {**details, "state": "expired"})
+                if ip:
+                    expired_ips.add(ip)
+                item["status"] = "expired"
+            elif ip:
+                active_by_ip[ip] = details
+    for ip in expired_ips - set(active_by_ip):
+        ctx.repo.unblock_ip(ip)
+    blocklist_rows = ctx.repo.list_blocklist()
+    for item in blocklist_rows:
+        details = active_by_ip.get(item["ip"])
+        item["enforced"] = bool(details)
+        item["expires_at"] = details.get("expires_at") if details else None
+    return dict(mode=ctx.settings.mitigation_mode, target="Docker lab Nginx (DVWA)",
+                mitigations=mitigation_rows, blocklist=blocklist_rows)
 
 
 @router.delete("/blocklist/{ip}")
@@ -87,7 +149,12 @@ def unblock(ip: str, request: Request, user=Depends(require("admin")), ctx=Depen
         ip = str(ipaddress.ip_address(ip))
     except ValueError:
         raise HTTPException(422, "Invalid IP")
+    if ctx.settings.mitigation_mode == "lab" and ip in ctx.settings.mitigation_allowed_test_ips:
+        try:
+            remove_temporary_block(ctx.settings, ip)
+        except EnforcementError as exc:
+            raise HTTPException(503, f"Nginx could not remove the block: {exc}")
     if not ctx.repo.unblock_ip(ip):
         raise HTTPException(404, "IP not on blocklist")
-    ctx.repo.audit(user["username"], "blocklist.remove", ip, None, client_ip(request))
+    ctx.repo.audit(user["username"], "blocklist.remove", ip, "Removed from lab Nginx where applicable", client_ip(request))
     return dict(status="ok")

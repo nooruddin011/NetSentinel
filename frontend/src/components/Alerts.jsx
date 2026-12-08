@@ -95,6 +95,8 @@ function AlertDrawer({ id, user, onClose, onChanged }) {
   const [result, setResult] = useState(null)
   const [busy, setBusy] = useState(false)
   const [tab, setTab] = useState('mitigate')
+  const [blockDuration, setBlockDuration] = useState(300)
+  const [pendingBlock, setPendingBlock] = useState(null)
   const analyst = canAct(user, 'analyst')
 
   const load = useCallback(async () => {
@@ -163,11 +165,32 @@ function AlertDrawer({ id, user, onClose, onChanged }) {
               </div>
               {tab === 'mitigate' && (
                 <div className="grid">
+                  {recs.enforcement && <div className={recs.enforcement.eligible ? 'note ok' : 'note'}>
+                    <ShieldCheck size={14} /> <strong>{recs.enforcement.mode === 'lab' ? 'Lab Nginx enforcement' : 'Simulation mode'}</strong>
+                    <span> · {recs.enforcement.reason}</span>
+                    {recs.enforcement.mode === 'lab' && <div style={{ marginTop: '.45rem' }}>
+                      <FilterSelect label="Block duration" value={blockDuration} options={[
+                        { value: 60, label: '1 minute' }, { value: 300, label: '5 minutes' },
+                        { value: 600, label: '10 minutes' }, { value: 1800, label: '30 minutes' },
+                      ]} onChange={(value) => setBlockDuration(Number(value))} />
+                    </div>}
+                  </div>}
                   {result && (
                     <div className="note ok"><ShieldCheck size={14} /> <strong>{result.title}</strong> — {result.message}
                       {result.rule_text && <pre className="code"><Terminal size={12} /> {result.rule_text}</pre>}
-                      {result.blocked_ip && <div>IP <span className="mono">{result.blocked_ip}</span> added to the (simulated) blocklist.</div>}
+                      {result.blocked_ip && <div>IP <span className="mono">{result.blocked_ip}</span> {result.enforced ? 'blocked at lab Nginx for ' + Math.round(result.duration_seconds / 60) + ' minute(s).' : 'added to the simulated blocklist.'}</div>}
                     </div>)}
+                  {pendingBlock && <div className="note warn">
+                    <strong>Confirm temporary block</strong>
+                    <div>Block <span className="mono">{a.src_ip}</span> at {recs.enforcement.target} for {Math.round(blockDuration / 60)} minute(s). The lab gateway and host browser remain protected.</div>
+                    <div className="row" style={{ marginTop: '.5rem' }}>
+                      <button className="btn sm" disabled={busy} onClick={async () => {
+                        const response = await act(() => api.mitigate(id, pendingBlock, blockDuration))
+                        if (response) { setResult(response); setPendingBlock(null) }
+                      }}>Confirm lab block</button>
+                      <button className="btn ghost sm" disabled={busy} onClick={() => setPendingBlock(null)}>Cancel</button>
+                    </div>
+                  </div>}
                   {recs.mitigation_options.map((o) => (
                     <div className="opt" key={o.id}>
                       <div className="row" style={{ justifyContent: 'space-between' }}><strong>{o.title}</strong><span className="badge st-resolved">{o.kind}</span></div>
@@ -175,8 +198,18 @@ function AlertDrawer({ id, user, onClose, onChanged }) {
                       <div className="row muted" style={{ fontSize: '.78rem' }}>
                         <span>Effectiveness: <strong style={{ color: 'var(--text)' }}>{o.effectiveness}</strong></span><span>Disruption: {o.disruption}</span><span>Time: {o.time_to_apply}</span>
                       </div>
-                      {analyst && <button className="btn sm" style={{ alignSelf: 'flex-start' }} disabled={busy || a.status === 'mitigated'}
-                        onClick={async () => { const r = await act(() => api.mitigate(id, o.id)); if (r) setResult(r) }}>Apply (simulate)</button>}
+                      {analyst && (() => {
+                        const liveCandidate = recs.enforcement?.mode === 'lab' && o.lab_supported
+                        const eligible = !liveCandidate || recs.enforcement.eligible
+                        return <button className="btn sm" style={{ alignSelf: 'flex-start' }} disabled={busy || a.status === 'mitigated' || !eligible}
+                          title={!eligible ? recs.enforcement.reason : undefined}
+                          onClick={async () => {
+                            if (liveCandidate) { setPendingBlock(o.id); return }
+                            const r = await act(() => api.mitigate(id, o.id, blockDuration)); if (r) setResult(r)
+                          }}>
+                          {liveCandidate ? (eligible ? 'Review lab block' : 'Source cannot be blocked') : 'Apply (simulate)'}
+                        </button>
+                      })()}
                     </div>))}
                   {a.mitigations.length > 0 && <div className="muted" style={{ fontSize: '.8rem' }}>History: {a.mitigations.map((m) => `${m.title} by ${m.applied_by}`).join(' · ')}</div>}
                 </div>)}
