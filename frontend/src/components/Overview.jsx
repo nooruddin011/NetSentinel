@@ -43,13 +43,14 @@ export default function Overview({ user, live, openAlert, goTo, scope = 'all', s
   const [timeline, setTimeline] = useState([])
   const [heat, setHeat] = useState([])
   const [sources, setSources] = useState([])
+  const [latestOpenAlert, setLatestOpenAlert] = useState(null)
   const [forecast, setForecast] = useState(null)
   const [error, setError] = useState('')
 
   const load = useCallback(async () => {
     try {
-      const [o, t, h, s, f, sm] = await Promise.all([api.overview(hours, scope), api.timeline(Math.min(hours, 72), scope), api.heatmap(168, scope), api.topSources(hours, scope), api.forecast(6, scope), api.simulation()])
-      setOv(o); setTimeline(t.points); setHeat(h.cells); setSources(s.sources); setForecast(f); setSim(sm); setError('')
+      const [o, t, h, s, f, sm, openAlerts] = await Promise.all([api.overview(hours, scope), api.timeline(Math.min(hours, 72), scope), api.heatmap(168, scope), api.topSources(hours, scope), api.forecast(6, scope), api.simulation(), api.alerts({ status: 'open', sort: 'time', scope, limit: 1 })])
+      setOv(o); setTimeline(t.points); setHeat(h.cells); setSources(s.sources); setForecast(f); setSim(sm); setLatestOpenAlert(openAlerts.alerts[0] || null); setError('')
     } catch (e) { setError(e.message) }
   }, [hours, scope])
 
@@ -61,6 +62,7 @@ export default function Overview({ user, live, openAlert, goTo, scope = 'all', s
     : []
   const sev = ov ? Object.entries(ov.by_severity).map(([name, value]) => ({ name, value })).filter((d) => d.value) : []
   const t = live.latestThreat && inScope(live.latestThreat.origin, scope) ? live.latestThreat : null
+  const reviewAlert = latestOpenAlert || (t?.alert_id ? { ...t, id: t.alert_id } : null)
   const feed = live.events.filter((e) => inScope(e.origin, scope))
   const series = live.series.filter((e) => inScope(e.origin, scope))
   const silent = (cov?.sources || []).filter((s) => s.status === 'silent')
@@ -97,15 +99,15 @@ export default function Overview({ user, live, openAlert, goTo, scope = 'all', s
           <Stat label="Open alerts" count={ov?.open_alerts} icon={Eye} delay={0.12} sub={`${ov?.critical_open ?? 0} critical`} />
           <Stat label="Attackers" count={ov?.unique_attackers} icon={Users} delay={0.18} sub="distinct sources" />
           <Stat label="Avg risk" count={ov?.avg_risk} decimals={1} icon={Gauge} delay={0.24} sub="score out of 100" />
-          <Stat label="Mitigations" count={ov?.mitigations_applied} icon={ShieldCheck} delay={0.3} sub={`simulated · ${ov?.blocked_events ?? 0} blocked events`} />
+          <Stat label="Mitigations" count={ov?.mitigations_applied} icon={ShieldCheck} delay={0.3} sub={`${ov?.blocked_events ?? 0} historical blocklist matches`} />
         </div>
       </Card>
 
-      {t && (
-        <div className="note" style={{ borderColor: SEV_COLOR[t.severity] }}>
+      {reviewAlert && (
+        <div className="note" style={{ borderColor: SEV_COLOR[reviewAlert.severity] }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
-            <span><strong>Latest threat:</strong> {t.attack_type} <SevBadge severity={t.severity} /> from <span className="mono">{t.src_ip}</span> → <span className="mono">{t.dst_ip}</span> · risk {t.risk_score} · confidence {(t.confidence * 100).toFixed(0)}%</span>
-            {t.alert_id && <button className="btn sm" onClick={() => openAlert(t.alert_id)}>Review & mitigate</button>}
+            <span><strong>{latestOpenAlert ? 'Open alert:' : 'Latest threat:'}</strong> {reviewAlert.attack_type} <SevBadge severity={reviewAlert.severity} /> from <span className="mono">{reviewAlert.src_ip}</span>{reviewAlert.dst_ip && reviewAlert.dst_ip !== '0.0.0.0' ? <> → <span className="mono">{reviewAlert.dst_ip}</span></> : null} · risk {reviewAlert.risk_score}</span>
+            <button className="btn sm" onClick={() => openAlert(reviewAlert.id)}>Review &amp; mitigate</button>
           </div>
         </div>
       )}
@@ -157,7 +159,7 @@ export default function Overview({ user, live, openAlert, goTo, scope = 'all', s
         <Card title={`Top attacking sources (${label})`}>
           {sources.length === 0 ? <Empty>No attackers recorded.</Empty> : (
             <div className="table-wrap"><table><thead><tr><th>Source</th><th>Events</th><th>Main attack</th><th>Max risk</th><th /></tr></thead><tbody>
-              {sources.map((s) => <tr key={s.src_ip}><td className="mono">{s.src_ip}</td><td>{s.events}</td><td>{s.top_attack}</td><td>{s.max_risk}</td><td>{s.blocked && <span className="badge st-mitigated">blocked</span>}</td></tr>)}
+              {sources.map((s) => <tr key={s.src_ip}><td className="mono">{s.src_ip}</td><td>{s.events}</td><td>{s.top_attack}</td><td>{s.max_risk}</td><td>{s.blocked ? <span className="badge st-mitigated">blocked at Nginx</span> : s.simulated_blocked ? <span className="badge st-open">simulation only</span> : null}</td></tr>)}
             </tbody></table></div>)}
         </Card>
         <Card title="Live event feed" right={<span className="muted" style={{ fontSize: '.75rem' }}>{bytes(ov?.bytes_total)} analysed / {label}</span>}>

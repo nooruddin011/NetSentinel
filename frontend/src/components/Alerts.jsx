@@ -97,6 +97,7 @@ function AlertDrawer({ id, user, onClose, onChanged }) {
   const [tab, setTab] = useState('mitigate')
   const [blockDuration, setBlockDuration] = useState(300)
   const [pendingBlock, setPendingBlock] = useState(null)
+  const mitigationRef = useRef(null)
   const analyst = canAct(user, 'analyst')
 
   const load = useCallback(async () => {
@@ -146,6 +147,12 @@ function AlertDrawer({ id, user, onClose, onChanged }) {
                   <button className="btn ghost sm" disabled={busy} onClick={() => act(() => api.setStatus(id, 'resolved'))}>Resolve</button>
                   <button className="btn ghost sm" disabled={busy} onClick={() => act(() => api.setStatus(id, 'false_positive'))}>Mark false positive</button>
                 </div>)}
+              {recs.enforcement && <div className={`note ${recs.enforcement.eligible ? 'ok' : 'warn'}`} role="status" style={{ marginTop: '.75rem' }}>
+                <strong>{recs.enforcement.eligible ? 'Real lab block is available.' : 'Real IP block is unavailable.'}</strong> {recs.enforcement.reason}
+                {recs.enforcement.reason.includes('protected Docker infrastructure') && <div style={{ marginTop: '.35rem' }}>Your browser reaches DVWA through this shared Docker gateway. Blocking it could cut off your own access. To test a real block, generate the attack from the separate lab test container.</div>}
+                {recs.enforcement.mode === 'lab' && <div style={{ marginTop: '.35rem' }}>Open <strong>Mitigation options</strong> below for the available response actions.</div>}
+              </div>}
+              {analyst && <button className="btn sm" style={{ marginTop: '.65rem' }} onClick={() => mitigationRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Go to mitigation options</button>}
             </Card>
 
             <Card title="Why was this flagged?" right={<span className="muted" style={{ fontSize: '.75rem' }}>local explanation (feature-group occlusion)</span>}>
@@ -158,22 +165,21 @@ function AlertDrawer({ id, user, onClose, onChanged }) {
                 </div>))}
             </Card>
 
-            <div>
+            <div ref={mitigationRef}>
               <div className="tabs">
                 <button className={tab === 'mitigate' ? 'active' : ''} onClick={() => setTab('mitigate')}>Mitigation options</button>
                 <button className={tab === 'compare' ? 'active' : ''} onClick={() => setTab('compare')}>Compare detection models</button>
               </div>
               {tab === 'mitigate' && (
                 <div className="grid">
-                  {recs.enforcement && <div className={recs.enforcement.eligible ? 'note ok' : 'note'}>
-                    <ShieldCheck size={14} /> <strong>{recs.enforcement.mode === 'lab' ? 'Lab Nginx enforcement' : 'Simulation mode'}</strong>
-                    <span> · {recs.enforcement.reason}</span>
-                    {recs.enforcement.mode === 'lab' && <div style={{ marginTop: '.45rem' }}>
+                  {recs.enforcement?.mode === 'lab' && recs.enforcement.eligible && <div className="note ok">
+                    <ShieldCheck size={14} /> <strong>Lab block duration</strong>
+                    <div style={{ marginTop: '.45rem' }}>
                       <FilterSelect label="Block duration" value={blockDuration} options={[
                         { value: 60, label: '1 minute' }, { value: 300, label: '5 minutes' },
                         { value: 600, label: '10 minutes' }, { value: 1800, label: '30 minutes' },
                       ]} onChange={(value) => setBlockDuration(Number(value))} />
-                    </div>}
+                    </div>
                   </div>}
                   {result && (
                     <div className="note ok"><ShieldCheck size={14} /> <strong>{result.title}</strong> — {result.message}
@@ -207,7 +213,7 @@ function AlertDrawer({ id, user, onClose, onChanged }) {
                             if (liveCandidate) { setPendingBlock(o.id); return }
                             const r = await act(() => api.mitigate(id, o.id, blockDuration)); if (r) setResult(r)
                           }}>
-                          {liveCandidate ? (eligible ? 'Review lab block' : 'Source cannot be blocked') : 'Apply (simulate)'}
+                          {liveCandidate ? (eligible ? 'Review lab block' : (recs.enforcement.reason.includes('protected Docker infrastructure') ? 'Protected IP — cannot block' : 'Source not eligible for blocking')) : 'Apply (simulate)'}
                         </button>
                       })()}
                     </div>))}

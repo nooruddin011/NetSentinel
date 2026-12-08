@@ -588,7 +588,15 @@ class Repository:
                 t = c.execute(f"SELECT attack_type FROM events WHERE src_ip=? AND verdict='threat' AND ts>=?{sc} "
                               "GROUP BY attack_type ORDER BY COUNT(*) DESC LIMIT 1", (r["src_ip"], since, *vals)).fetchone()
                 r["top_attack"] = t[0] if t else None
-                r["blocked"] = bool(c.execute("SELECT 1 FROM blocklist WHERE workspace_id=? AND ip=?", (self.workspace_id or 1, r["src_ip"])).fetchone())
+                block = c.execute("SELECT alert_id FROM blocklist WHERE workspace_id=? AND ip=?",
+                                   (self.workspace_id or 1, r["src_ip"])).fetchone()
+                mitigation = c.execute("SELECT status,details_json FROM mitigations WHERE workspace_id=? AND alert_id=? "
+                                        "ORDER BY id DESC LIMIT 1", (self.workspace_id or 1, block[0])).fetchone() if block and block[0] else None
+                details = _loads(mitigation["details_json"], {}) if mitigation else {}
+                is_lab_block = bool(mitigation and details.get("mode") == "lab")
+                r["blocked"] = bool(is_lab_block and mitigation["status"] == "enforced"
+                                     and float(details.get("expires_at") or 0) > time.time())
+                r["simulated_blocked"] = bool(block and not is_lab_block)
             return rows
 
     # ------------------------------------------------------------------ mitigations & blocklist
