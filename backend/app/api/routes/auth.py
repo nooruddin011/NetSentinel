@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import base64
+import binascii
+import json
+import math
 import sqlite3
 import secrets
 import logging
+from datetime import datetime, timezone
 
 import requests
 from cachecontrol import CacheControl
@@ -58,6 +63,31 @@ def _policy_or_422(password: str, username: str):
         raise HTTPException(422, "Password " + ", ".join(problems))
 
 
+def _google_time_diagnostics(credential: str) -> tuple[float | None, float | None, str, float | None]:
+    """Read only numeric time claims from an unverified ID-token payload for safe diagnostics."""
+    now = datetime.now(timezone.utc)
+    now_ts = now.timestamp()
+    iat = exp = None
+    try:
+        parts = credential.split(".")
+        if len(parts) == 3:
+            payload_part = parts[1]
+            payload = json.loads(base64.urlsafe_b64decode(payload_part + "=" * (-len(payload_part) % 4)))
+            if isinstance(payload, dict):
+                for name in ("iat", "exp"):
+                    value = payload.get(name)
+                    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                        if name == "iat":
+                            iat = float(value)
+                        else:
+                            exp = float(value)
+    except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
+        pass
+    backend_utc = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    delta = round(iat - now_ts, 3) if iat is not None else None
+    return iat, exp, backend_utc, delta
+
+
 def _verified_google_claims(credential: str, ctx) -> dict:
     if not ctx.settings.google_client_id:
         raise HTTPException(503, "Google sign-in is not configured on this server")
@@ -79,6 +109,10 @@ def _verified_google_claims(credential: str, ctx) -> dict:
             category = "signature"
         else:
             category = "invalid_token"
+        if category in {"time", "expired"}:
+            iat, exp, backend_utc, delta = _google_time_diagnostics(credential)
+            logger.warning("Google ID-token time diagnostic iat=%s exp=%s backend_utc=%s iat_minus_backend_seconds=%s",
+                           iat, exp, backend_utc, delta)
         # Never log the credential or decoded claims; record only a safe failure category.
         logger.warning("Google ID token verification rejected (%s)", category)
         raise HTTPException(401, "Google sign-in could not be verified. Please try again.")
