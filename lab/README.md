@@ -1,4 +1,4 @@
-# The Argus lab: attack a real website and watch Argus detect it, live
+# NetSentinel lab: safely test a vulnerable website and watch detections live
 
 Everything runs on **your own computer** in Docker, bound to `127.0.0.1` (nothing is reachable from other machines).
 
@@ -6,7 +6,7 @@ Everything runs on **your own computer** in Docker, bound to `127.0.0.1` (nothin
  you (browser / attack tools) ─▶ target-proxy (nginx) ─▶ DVWA (vulnerable site)
                                       │ writes access.log
                                       ▼
-                                  collector ─▶ Argus backend ─▶ Argus dashboard (you watch here)
+                                  collector ─▶ NetSentinel backend ─▶ NetSentinel dashboard (you watch here)
 ```
 **Only attack the lab target.** Attacking systems you do not own is illegal.
 
@@ -18,11 +18,11 @@ From the project folder:
 ```bash
 docker compose --env-file .env -f lab/docker-compose.lab.yml up --build -d
 ```
-The first run downloads images and builds Argus (several minutes). Check all services are up: `docker compose --env-file .env -f lab/docker-compose.lab.yml ps`.
+The first run downloads images and builds the application (several minutes). Check all services are up: `docker compose --env-file .env -f lab/docker-compose.lab.yml ps`.
 
 | What | Address | Login |
 |---|---|---|
-| Argus dashboard | http://localhost:8080 | `admin` / `Lab-Admin-Passw0rd!` |
+| NetSentinel dashboard | http://localhost:8080 | `admin` / `Lab-Admin-Passw0rd!` |
 | Target website (DVWA) | http://localhost:8081 | `admin` / `password` (after step 2) |
 
 ## 2. Prepare the target (once)
@@ -30,7 +30,7 @@ The first run downloads images and builds Argus (several minutes). Check all ser
 2. Sign in with `admin` / `password`.
 3. Open **DVWA Security** and set the level to **Low**.
 
-## 3. Confirm Argus is connected
+## 3. Confirm the source is connected
 Dashboard → **Sources**: *Lab web server (DVWA)* should show **Connected**. The **Overview** switches to **Live mode** and the *simulated demo feed* turns itself off.
 If it stays on "Waiting": `docker compose --env-file .env -f lab/docker-compose.lab.yml logs collector`.
 
@@ -69,11 +69,11 @@ docker compose --env-file .env -f lab/docker-compose.lab.yml --profile attacker 
 sqlmap -u "http://target-proxy/vulnerabilities/sqli/?id=1&Submit=Submit" --batch --level=1
 nikto -h http://target-proxy
 ```
-(`sqlmap`/`nikto`/`hydra` identify themselves in the User-Agent, which Argus also detects. DVWA pages need a logged-in session to *succeed*, but the requests are logged and detected either way.)
+(`sqlmap`/`nikto`/`hydra` identify themselves in the User-Agent, which NetSentinel can detect. DVWA pages need a logged-in session to *succeed*, but the requests are logged and detected either way.)
 
 ## Notes
 * Host-browser requests appear as the protected Docker gateway 172.18.0.1. The optional Kali attacker has a fixed, distinct address for the guarded lab demonstration.
 * Verify the detection chain **without Docker**: `python scripts/verify_connector_pipeline.py`.
 * If the `ghcr.io/digininja/dvwa` image changes or is unavailable, replace the `dvwa` and `db` services with the single-container image `vulnerables/web-dvwa` (service name must stay `dvwa`).
 * Stop: `docker compose --env-file .env -f lab/docker-compose.lab.yml down`. Wipe all lab data too: add `-v`.
-* The passwords and API key in the compose file are published and for this lab only. Argus refuses to start with that pre-shared key when `APP_ENV=production`.
+* The passwords and API key in the compose file are published and for this lab only. NetSentinel refuses to start with that pre-shared key when `APP_ENV=production`.

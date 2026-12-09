@@ -1,6 +1,6 @@
 <div align="center">
 
-# NetSentinel. 
+# NetSentinel
 
 **Explainable threat detection and live monitoring for network and web events.**
 
@@ -130,5 +130,5 @@ docs/          Architecture, API, security, detector, and evaluation docs
 
 - Model evaluation on simulated data does not establish production detection quality.
 - Live ingestion is limited to web access logs; it does not collect packets, endpoint telemetry, or request bodies that are absent from logs.
-- Mitigations are simulated and do not enforce network or host controls.
+- Outside the isolated Docker lab, mitigations are simulated. The lab can enforce temporary blocks for its verified attacker container through the DVWA Nginx proxy; this does not protect other systems.
 - SQLite and in-memory behaviour tracking are intended for local and small single-instance use, not a horizontally scaled service.

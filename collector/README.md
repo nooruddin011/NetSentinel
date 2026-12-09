@@ -1,9 +1,9 @@
-# Argus collector
+# NetSentinel access-log collector
 
-A small program that runs **next to your web server**, follows its access log, and streams new requests to your Argus dashboard in real time. One file, Python 3.8+, **no dependencies**.
+A small program that runs **next to your web server**, follows its access log, and streams new requests to your NetSentinel dashboard in real time. One file, Python 3.8+, **no dependencies**.
 
 ```
-your web server ──writes──▶ access.log ──read by──▶ argus_collector.py ──HTTPS──▶ Argus dashboard
+your web server ──writes──▶ access.log ──read by──▶ argus_collector.py ──HTTPS──▶ NetSentinel dashboard
                                                      (filters + redacts here)
 ```
 
@@ -13,7 +13,7 @@ In the dashboard: **Sources → Connect a source** (Admin). Choose what to hide,
 ## 2. Run it
 ```bash
 export ARGUS_KEY='agk_...'          # Windows (PowerShell): $env:ARGUS_KEY = 'agk_...'
-python argus_collector.py --url https://argus.example.com --file /var/log/nginx/access.log
+python argus_collector.py --url https://netsentinel.example.com --file /var/log/nginx/access.log
 ```
 Useful options (`--help` lists all):
 
@@ -34,22 +34,22 @@ The dashboard can also set **exclusions, redactions and pseudonymisation central
 Sent per request: time, client IP (or pseudonym), method, path, query string (secrets redacted), status, response size, User-Agent, host. **Never sent**: cookies, authorization headers, request bodies, response bodies, anything outside the log lines you point it at. Check with `--dry-run`.
 
 ## Behaviour you can rely on
-* **No loss.** The read position is saved only after Argus confirms a batch. Crash, restart or an Argus outage never skips lines (it backs off 1 s → 60 s and retries).
-* **No duplicates.** Every event has a stable ID derived from the file position; Argus ignores IDs it has seen.
+* **No loss.** The read position is saved only after NetSentinel confirms a batch. Crash, restart or a service outage never skips lines (it backs off 1 s → 60 s and retries).
+* **No duplicates.** Every event has a stable ID derived from the file position; NetSentinel ignores IDs it has seen.
 * **Log rotation / truncation** (logrotate, `copytruncate`) are handled; the old file is read to its end first.
 * **Partial lines** (the web server mid-write) wait until complete. **Oversized lines** (>16 KB) and **malformed lines** are skipped and counted, never fatal.
-* A heartbeat every 30 s proves the collector is alive even when the site is quiet; if it stops, Argus marks the source **silent** and shows a warning.
+* A heartbeat every 30 s proves the collector is alive even when the site is quiet; if it stops, NetSentinel marks the source **silent** and shows a warning.
 
 ## Run it as a service (Linux, systemd)
 ```ini
 # /etc/systemd/system/argus-collector.service
 [Unit]
-Description=Argus collector
+Description=NetSentinel access-log collector
 After=network-online.target
 [Service]
 User=argus
 EnvironmentFile=/etc/argus-collector.env          # contains ARGUS_KEY=agk_...  (chmod 600)
-ExecStart=/usr/bin/python3 /opt/argus/argus_collector.py --url https://argus.example.com --file /var/log/nginx/access.log --state-file /var/lib/argus/state.json
+ExecStart=/usr/bin/python3 /opt/argus/argus_collector.py --url https://netsentinel.example.com --file /var/log/nginx/access.log --state-file /var/lib/argus/state.json
 Restart=always
 [Install]
 WantedBy=multi-user.target
